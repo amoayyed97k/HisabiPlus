@@ -1,0 +1,6 @@
+{
+  "appId": "com.hisabiplus.app",
+  "appName": "حسابي بلس",
+  "webDir": ".",
+  "bundledWebRuntime": false
+}
