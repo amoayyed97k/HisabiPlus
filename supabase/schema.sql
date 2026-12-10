@@ -55,6 +55,23 @@ as $$
   );
 $$;
 
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer
+set search_path = public
+as $
+begin
+  insert into public.profiles(id, display_name, role, status)
+  values (new.id, coalesce(new.raw_user_meta_data->>'display_name', split_part(new.email,'@',1)), 'subscriber', 'pending')
+  on conflict (id) do nothing;
+  return new;
+end;
+$;
+
+drop trigger if exists on_auth_user_created_hisabiplus on auth.users;
+create trigger on_auth_user_created_hisabiplus
+after insert on auth.users
+for each row execute procedure public.handle_new_user();
+
 alter table public.profiles enable row level security;
 alter table public.subscription_requests enable row level security;
 alter table public.licenses enable row level security;
@@ -96,5 +113,31 @@ drop policy if exists "owner manage prices" on public.subscription_prices;
 create policy "owner manage prices" on public.subscription_prices
 for all using (public.is_owner()) with check (public.is_owner());
 
--- Create a private Storage bucket named "payment-receipts" in Supabase Storage.
--- Restrict object reads/writes to authenticated owners and the uploading user.
+insert into storage.buckets(id, name, public)
+values ('payment-receipts', 'payment-receipts', false)
+on conflict (id) do nothing;
+
+drop policy if exists "receipt upload own folder" on storage.objects;
+create policy "receipt upload own folder" on storage.objects
+for insert to authenticated
+with check (
+  bucket_id = 'payment-receipts'
+  and (storage.foldername(name))[1] = auth.uid()::text
+);
+
+drop policy if exists "receipt read own or owner" on storage.objects;
+create policy "receipt read own or owner" on storage.objects
+for select to authenticated
+using (
+  bucket_id = 'payment-receipts'
+  and ((storage.foldername(name))[1] = auth.uid()::text or public.is_owner())
+);
+
+drop policy if exists "receipt delete owner" on storage.objects;
+create policy "receipt delete owner" on storage.objects
+for delete to authenticated
+using (bucket_id = 'payment-receipts' and public.is_owner());
+
+-- Assign the first owner role manually from the trusted Supabase SQL Editor
+-- after the owner's auth user has been created:
+-- update public.profiles set role='owner', status='active' where id='<AUTH-USER-UUID>';
